@@ -92,6 +92,29 @@
   #escape.show{opacity:1;visibility:visible;transition-delay:0s}
   #escape:hover{color:rgba(236,228,213,.7)}
 
+  /* ---- شاشة التخطي: الغلاف بلا جائزة ---- */
+  #skip{
+    position:fixed;top:0;left:0;text-align:center;
+    opacity:0;visibility:hidden;transform:translateY(10px);
+    transition:opacity .7s ease, transform .7s ease, visibility 0s .7s;
+  }
+  #skip.on{opacity:1;visibility:visible;transform:none;transition-delay:0s}
+  .s-note{
+    margin:0 0 14px;
+    font-size:14px;font-weight:300;line-height:1.6;
+    color:rgba(236,228,213,.6);
+  }
+  .s-again{
+    padding:12px 30px;
+    background:transparent;color:var(--gold);
+    font-family:var(--sans);font-size:14px;font-weight:500;
+    border:1px solid rgba(215,185,130,.45);
+    cursor:pointer;border-radius:1px;
+    transition:background .25s ease,color .25s ease;
+  }
+  .s-again:hover{background:rgba(215,185,130,.1)}
+  .s-again:active{background:rgba(215,185,130,.2)}
+
   /* ---- شاشة الجائزة ---- */
   #prize{
     position:fixed;top:0;left:0;
@@ -173,6 +196,11 @@
 
 <button id="escape" type="button">شوف الغلاف</button>
 
+<div id="skip" aria-hidden="true">
+  <p class="s-note">ما وصلتش للنسبة المطلوبة</p>
+  <button class="s-again" id="again" type="button">جرّب تاني</button>
+</div>
+
 <section id="prize" aria-hidden="true">
   <p class="p-book"><span id="pTitle"></span><span class="sep">·</span><span id="pAuthor"></span></p>
   <p class="p-line" id="pLine"></p>
@@ -238,6 +266,8 @@ const CONFIG = {
   var pctEl = document.getElementById("pct");
   var escEl = document.getElementById("escape");
   var prizeEl = document.getElementById("prize");
+  var skipEl = document.getElementById("skip");
+  var againEl = document.getElementById("again");
 
   /* ------------------------------------------------------------- إعدادات */
   var THRESHOLD = 0.85;      /* نسبة الكشف التي تُنهي الكشّاف */
@@ -255,7 +285,8 @@ const CONFIG = {
   var revealed = new Uint8Array(total);
   var revealedCount = 0;
   var coverage = 0, shownPct = -1;
-  var phase = "dark";        /* dark | sweep | fade | lit | prize */
+  var phase = "dark";        /* dark | sweep | fade | lit | prize | skip */
+  var skipped = false;
   var fadeStart = 0;
 
   var AR = ["٠","١","٢","٣","٤","٥","٦","٧","٨","٩"];
@@ -336,6 +367,9 @@ const CONFIG = {
     cy = Math.round(topPad + Math.max(0, (avail - ch) / 2));
     torchR = Math.max(92, Math.min(cw * 0.40, W * 0.30, 190));
     prizeEl.style.top = Math.round(cy + ch + gap) + "px";
+    skipEl.style.width = panelW + "px";
+    skipEl.style.left = Math.round((W - panelW) / 2) + "px";
+    skipEl.style.top = Math.round(cy + ch + gap) + "px";
 
     var rows = Math.max(12, Math.round(COLS * aspect));
     if (rows !== ROWS) {
@@ -384,8 +418,9 @@ const CONFIG = {
   }
 
   /* ------------------------------------------------------------ نهاية الكشف */
-  function finish() {
-    if (phase === "fade" || phase === "lit" || phase === "prize") return;
+  function finish(skip) {
+    if (phase === "fade" || phase === "lit" || phase === "prize" || phase === "skip") return;
+    skipped = !!skip;
     phase = "fade";
     fadeStart = performance.now();
     hintEl.style.animation = "none";
@@ -393,11 +428,41 @@ const CONFIG = {
     meterEl.style.opacity = 0;
     escEl.classList.remove("show");
     setTimeout(function () { if (phase === "fade") phase = "lit"; }, FADE_MS + 20);
-    setTimeout(showPrize, FADE_MS + 20 + BEAT_MS);
+    setTimeout(function () {
+      if (skipped) showSkip(); else showPrize();
+    }, FADE_MS + 20 + BEAT_MS);
+  }
+
+  function showSkip() {
+    if (phase === "prize" || phase === "skip") return;
+    phase = "skip";
+    skipEl.classList.add("on");
+    skipEl.setAttribute("aria-hidden", "false");
+  }
+
+  /* «جرّب تاني»: يعود الظلام ويُخفى الغلاف من جديد */
+  function restart() {
+    skipEl.classList.remove("on");
+    skipEl.setAttribute("aria-hidden", "true");
+    prizeEl.classList.remove("on");
+    prizeEl.setAttribute("aria-hidden", "true");
+    skipped = false;
+    lit = false;
+    tx = -9999; ty = -9999;
+    revealedCount = 0;
+    revealed = new Uint8Array(total);
+    coverage = 0;
+    shownPct = -1;
+    updateMeter(true);
+    meterEl.style.opacity = 1;
+    hintEl.style.opacity = "";
+    hintEl.style.animation = "";
+    phase = "dark";
+    setTimeout(function () { if (phase === "dark") escEl.classList.add("show"); }, ESCAPE_MS);
   }
 
   function showPrize() {
-    if (phase === "prize") return;
+    if (phase === "prize" || skipped) return;
     phase = "prize";
     prizeEl.classList.add("on");
     prizeEl.setAttribute("aria-hidden", "false");
@@ -421,7 +486,7 @@ const CONFIG = {
       var e = k * k * (3 - 2 * k);
       dark = breathe * (1 - e);
       glow = e;
-    } else if (phase === "lit" || phase === "prize") {
+    } else if (phase === "lit" || phase === "prize" || phase === "skip") {
       dark = 0;
       glow = 1;
     }
@@ -519,7 +584,12 @@ const CONFIG = {
     revealedCount = total;
     coverage = 1;
     updateMeter(true);
-    finish();
+    finish(true);            /* يكشف الغلاف فقط، بلا رمز جائزة */
+  });
+
+  againEl.addEventListener("click", function (e) {
+    e.preventDefault();
+    restart();
   });
 
   /* ------------------------------------------------------------- نصوص اللوحة */
